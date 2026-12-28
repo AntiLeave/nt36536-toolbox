@@ -1,0 +1,16 @@
+[package]
+name = "nt36536-toolbox"
+version = "0.1.0"
+edition = "2021"
+description = "Raw ARM64 helper for the NT36536 touch controller debug proc interface"
+license = "MIT"
+
+[[bin]]
+name = "nvt"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
