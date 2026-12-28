@@ -76,7 +76,3 @@ Conclusion so far: the idle (≈ display refresh) ↔ moving (≈ 2× display re
 * `evdev` (`getevent -tt`) sees only ~6 SYN frames/s during a still hold: Linux input core suppresses repeated identical ABS values, so evdev frame cadence measures distinct data changes, not the IC scan/IRQ rate. The earlier "idle = 1x refresh, moving = 2x refresh" evdev observation is consistent with 240 Hz sampling where evdev only exposes every 2nd frame when stationary.
 * 24 DLM bytes that change only during movement (e.g. `0x115ca6` 1->2, `0x1163c8` 1->2, `0x116578` 0->0x0F, `0x114b98/99` 6a64->5a5a, `0x114dfa` 2->1, `0x114e06` 5a->50, `0x1157b4` 87->82, plus `0x115c55`, `0x1163c9/3e9/40e/5c9/5d2/629/6c4/6e4/6f8/720/788/7ac/6c6/6c8`) were poked via `nvt chgmon ... <poke_addr> <poke_data> <us>` while holding still. None changed the stationary cadence (0-2 tuple changes per 250 ms; moving baseline is ~55-60).
 * Helper additions: `nvt poke`, `nvt bufmon`, `nvt chgmon` (single-process watch+poke to avoid page interleaving between two `/proc/NVTSPI` users).
-
-## Keeping the touch IC in active scan mode (2026-12-28)
-
-The firmware keeps active scan mode for a post-touch timeout stored at DLM `0x114E78` (16-bit, signed, stock 120 frames ~= 1 s at 120 Hz) before dropping to idle scan. Raising it to `0x7FFF` (~273 s) removes the first-tap slowdown after short pauses. See [active_scan.md](active_scan.md) for evidence and the Magisk module in `magisk/nt36536_active_scan/`.
