@@ -10,7 +10,7 @@ for l in open(sc, errors='ignore'):
         p=l.split()
         t=int(p[0][2:]); c=int(p[1][4:],16)
         cmds.append((t,c,l))
-print('scan cmds',len(cmds),'first',cmds[0][:2],'last',cmds[-1][:2])
+print('scan cmds',len(cmds), ('first %s last %s' % (cmds[0][:2], cmds[-1][:2])) if cmds else '')
 # active command window: [t, next t]
 # parse evdev frames
 frames=[]; cur=[]; curts=None

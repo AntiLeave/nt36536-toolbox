@@ -297,6 +297,27 @@ unsafe fn xfer_silent(fd: isize, write: bool, payload: &[u8], rx_out: *mut [u8; 
     ret
 }
 
+unsafe fn xfer_rx(fd: isize, write: bool, payload: &[u8], rx: &mut [u8]) -> isize {
+    let total = payload.len() + 2;
+    let mut buf = [0u8; 600];
+    if total > buf.len() || rx.len() > payload.len() {
+        return -999;
+    }
+    let hi = ((payload.len() >> 8) & 0x7f) as u8;
+    buf[0] = if write { hi } else { 0x80 | hi };
+    buf[1] = (payload.len() & 0xff) as u8;
+    for i in 0..payload.len() {
+        buf[2 + i] = payload[i];
+    }
+    let ret = sys_read(fd, buf.as_mut_ptr(), total);
+    if ret >= 0 {
+        for i in 0..rx.len() {
+            rx[i] = buf[2 + i];
+        }
+    }
+    ret
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
     let out = Out;
@@ -327,6 +348,52 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
                 break;
             }
             out.bytes(&buf[..n as usize]);
+        }
+        sys_close(fd);
+        sys_exit(0);
+    }
+    // Dump mode: nvt dump <start_hex> <size_hex>  (SRAM/register space via page+CTP_SPI_READ)
+    if argc >= 4 && arg_bytes(*argv.add(1)) == b"dump" {
+        let start = parse_hex_num(arg_bytes(*argv.add(2))).unwrap_or(0);
+        let size = parse_hex_num(arg_bytes(*argv.add(3))).unwrap_or(0);
+        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        if fd < 0 {
+            out.str("OPEN_ERR\n");
+            sys_exit(3);
+        }
+        let mut addr = start;
+        let end = start + size;
+        let mut payload = [0u8; 160];
+        let mut rx = [0u8; 160];
+        let _ = payload;
+        let _ = rx;
+        while addr < end {
+            let off = (addr & 0x7f) as usize;
+            let chunk = core::cmp::min(128 - off, (end - addr) as usize);
+            xfer_silent(
+                fd,
+                true,
+                &[0xff, ((addr >> 15) & 0xff) as u8, ((addr >> 7) & 0xff) as u8],
+                core::ptr::null_mut(),
+            );
+            let n = chunk + 1;
+            let mut tx = [0u8; 160];
+            let mut rxb = [0u8; 160];
+            tx[0] = (addr & 0x7f) as u8;
+            let ret = xfer_rx(fd, false, &tx[..n], &mut rxb[..n]);
+            out.str("0x");
+            out.hexbyte(((addr >> 24) & 0xff) as u8);
+            out.hexbyte(((addr >> 16) & 0xff) as u8);
+            out.hexbyte(((addr >> 8) & 0xff) as u8);
+            out.hexbyte((addr & 0xff) as u8);
+            out.str(" ");
+            if ret < 0 {
+                out.str("ERR ");
+            } else {
+                out.hexdump(&rxb[1..n]);
+            }
+            out.str("\n");
+            addr += chunk as u64;
         }
         sys_close(fd);
         sys_exit(0);
