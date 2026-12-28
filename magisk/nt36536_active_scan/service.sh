@@ -3,8 +3,10 @@
 #
 # Stock firmware keeps its active scan mode for DLM 0x114E78 (signed 16-bit,
 # in ~120 Hz frames; stock 120 = ~1 s) after the last finger is lifted, then
-# drops to idle scan mode. Raising this field to 0x7FFF (~273 s at 120 Hz)
-# makes short pauses between taps stay in active scan mode.
+# drops to idle scan mode. Raising this field to 1200 (~10 s at 120 Hz,
+# ~8.3 s at 144 Hz) keeps short pauses between taps in active scan mode while
+# still expiring normally. (0x7FFF breaks touch once the timeout finally
+# expires, so keep the value moderate.)
 #
 # The touch IC reloads its config on display off/on, so re-apply the value on
 # every screen wake. While poking, temporarily disable the touch IRQ so the
@@ -35,11 +37,11 @@ apply() {
     if [ -w "$IRQ" ]; then
         echo 0 > "$IRQ" 2>/dev/null
     fi
-    "$BIN" poke 0x114e78 ff7f 0 1 >/dev/null 2>&1
+    "$BIN" poke 0x114e78 b004 0 1 >/dev/null 2>&1
     if [ -w "$IRQ" ]; then
         echo 1 > "$IRQ" 2>/dev/null
     fi
-    log "applied 0x114e78=0x7FFF"
+    log "applied 0x114e78=1200 (10s)"
 }
 
 last=0
