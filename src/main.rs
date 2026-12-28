@@ -110,6 +110,14 @@ fn mono_ms() -> u64 {
     (ts.tv_sec as u64) * 1000 + (ts.tv_nsec as u64) / 1_000_000
 }
 
+fn mono_us() -> u64 {
+    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe {
+        syscall3(SYS_CLOCK_GETTIME, 1, &mut ts as *mut Timespec as usize, 0);
+    }
+    (ts.tv_sec as u64) * 1_000_000 + (ts.tv_nsec as u64) / 1_000
+}
+
 struct Out;
 
 impl Out {
@@ -323,6 +331,233 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
     let out = Out;
     let argc = *sp;
     let argv = sp.add(1) as *const *const u8;
+    // Poke mode: nvt poke <addr_hex> <data_hex> <interval_ms> <count>
+    // Repeatedly writes data at chip address addr through /proc/NVTSPI.
+    if argc >= 6 && arg_bytes(*argv.add(1)) == b"poke" {
+        let addr = parse_hex_num(arg_bytes(*argv.add(2))).unwrap_or(0);
+        let data_arg = arg_bytes(*argv.add(3));
+        let mut data = [0u8; 64];
+        let dlen = match parse_hex(data_arg, &mut data) {
+            Some(n) => n,
+            None => {
+                out.str("BAD_DATA\n");
+                sys_exit(2);
+            }
+        };
+        let interval = parse_u64(arg_bytes(*argv.add(4))).unwrap_or(2);
+        let count = parse_u64(arg_bytes(*argv.add(5))).unwrap_or(1);
+        let off = (addr & 0x7f) as usize;
+        if off + dlen > 128 {
+            out.str("CROSS_PAGE\n");
+            sys_exit(2);
+        }
+        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        if fd < 0 {
+            out.str("OPEN_ERR\n");
+            sys_exit(3);
+        }
+        let page = [0xffu8, ((addr >> 15) & 0xff) as u8, ((addr >> 7) & 0xff) as u8];
+        let mut tx = [0u8; 66];
+        tx[0] = off as u8;
+        for i in 0..dlen {
+            tx[1 + i] = data[i];
+        }
+        let mut i = 0u64;
+        while i < count {
+            xfer_silent(fd, true, &page, core::ptr::null_mut());
+            xfer_silent(fd, true, &tx[..1 + dlen], core::ptr::null_mut());
+            if interval > 0 && i + 1 < count {
+                sleep_ms(interval);
+            }
+            i += 1;
+        }
+        sys_close(fd);
+        sys_exit(0);
+    }
+    // Buffer monitor: nvt bufmon <addr_hex> <size_hex> <samples> <interval_us> [out_mask_hex]
+    // Repeatedly reads chip memory and prints one hex line per sample with a monotonic timestamp.
+    if argc >= 6 && arg_bytes(*argv.add(1)) == b"bufmon" {
+        let addr = parse_hex_num(arg_bytes(*argv.add(2))).unwrap_or(0);
+        let size = parse_hex_num(arg_bytes(*argv.add(3))).unwrap_or(64) as usize;
+        let samples = parse_u64(arg_bytes(*argv.add(4))).unwrap_or(100);
+        let interval = parse_u64(arg_bytes(*argv.add(5))).unwrap_or(1000);
+        let off = (addr & 0x7f) as usize;
+        if size == 0 || off + size > 128 {
+            out.str("BAD_RANGE\n");
+            sys_exit(2);
+        }
+        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        if fd < 0 {
+            out.str("OPEN_ERR\n");
+            sys_exit(3);
+        }
+        let page = [0xffu8, ((addr >> 15) & 0xff) as u8, ((addr >> 7) & 0xff) as u8];
+        let mut tx = [0u8; 130];
+        let mut rx = [0u8; 130];
+        tx[0] = off as u8;
+        let n = size + 1;
+        let mut i = 0u64;
+        while i < samples {
+            xfer_silent(fd, true, &page, core::ptr::null_mut());
+            let t = mono_us();
+            let _ = xfer_rx(fd, false, &tx[..n], &mut rx[..n]);
+            out.dec(t);
+            out.str(" ");
+            out.hexdump(&rx[1..n]);
+            out.str("\n");
+            if interval > 0 {
+                let ts = Timespec {
+                    tv_sec: (interval / 1_000_000) as i64,
+                    tv_nsec: ((interval % 1_000_000) * 1000) as i64,
+                };
+                unsafe {
+                    syscall3(SYS_NANOSLEEP, &ts as *const Timespec as usize, 0, 0);
+                }
+            }
+            i += 1;
+        }
+        sys_close(fd);
+        sys_exit(0);
+    }
+    // Change monitor: nvt chgmon <addr_hex> <size_hex> <duration_ms> <interval_us> <watch_hex> [period_ms]
+    // Polls chip memory and counts how often the watched byte range (at offset 0 of the read) changes.
+    if argc >= 7 && arg_bytes(*argv.add(1)) == b"chgmon" {
+        let addr = parse_hex_num(arg_bytes(*argv.add(2))).unwrap_or(0);
+        let size = parse_hex_num(arg_bytes(*argv.add(3))).unwrap_or(64) as usize;
+        let duration = parse_u64(arg_bytes(*argv.add(4))).unwrap_or(2000);
+        let interval = parse_u64(arg_bytes(*argv.add(5))).unwrap_or(500);
+        let mut watch = [0u8; 32];
+        let wlen = parse_hex(arg_bytes(*argv.add(6)), &mut watch).unwrap_or(6);
+        let period = if argc >= 8 { parse_u64(arg_bytes(*argv.add(7))).unwrap_or(250) } else { 250 };
+        // Optional in-loop poke: params at argv[8]=addr_hex argv[9]=data_hex argv[10]=interval_us
+        let poke_enable = argc >= 11;
+        let poke_addr = if poke_enable { parse_hex_num(arg_bytes(*argv.add(8))).unwrap_or(0) } else { 0 };
+        let mut poke_data = [0u8; 32];
+        let poke_len = if poke_enable { parse_hex(arg_bytes(*argv.add(9)), &mut poke_data).unwrap_or(0) } else { 0 };
+        let poke_interval = if poke_enable { parse_u64(arg_bytes(*argv.add(10))).unwrap_or(2000) } else { 2000 };
+        let poke_off = (poke_addr & 0x7f) as usize;
+        let poke_page = [0xffu8, ((poke_addr >> 15) & 0xff) as u8, ((poke_addr >> 7) & 0xff) as u8];
+        let mut poke_tx = [0u8; 34];
+        poke_tx[0] = poke_off as u8;
+        for i in 0..poke_len {
+            poke_tx[1 + i] = poke_data[i];
+        }
+        let mut last_poke_us = 0u64;
+        let off = (addr & 0x7f) as usize;
+        if size == 0 || off + size > 128 || wlen > size {
+            out.str("BAD_RANGE\n");
+            sys_exit(2);
+        }
+        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        if fd < 0 {
+            out.str("OPEN_ERR\n");
+            sys_exit(3);
+        }
+        let page = [0xffu8, ((addr >> 15) & 0xff) as u8, ((addr >> 7) & 0xff) as u8];
+        let mut tx = [0u8; 130];
+        let mut rx = [0u8; 130];
+        tx[0] = off as u8;
+        let n = size + 1;
+        let mut last = [0u8; 32];
+        let mut have = false;
+        let mut changes = 0u64;
+        let t_start = mono_ms();
+        let mut next_report = t_start + period;
+        loop {
+            let now = mono_ms();
+            if now - t_start >= duration {
+                break;
+            }
+            xfer_silent(fd, true, &page, core::ptr::null_mut());
+            let _ = xfer_rx(fd, false, &tx[..n], &mut rx[..n]);
+            let cur = &rx[1..1 + wlen];
+            if have && cur != &last[..wlen] {
+                changes += 1;
+            }
+            for i in 0..wlen {
+                last[i] = cur[i];
+            }
+            have = true;
+            if poke_enable && poke_len > 0 && poke_off + poke_len <= 128 {
+                let pus = mono_us();
+                if last_poke_us == 0 || pus - last_poke_us >= poke_interval {
+                    xfer_silent(fd, true, &poke_page, core::ptr::null_mut());
+                    xfer_silent(fd, true, &poke_tx[..1 + poke_len], core::ptr::null_mut());
+                    last_poke_us = pus;
+                }
+            }
+            if now >= next_report {
+                out.dec(now - t_start);
+                out.str(" ");
+                out.dec(changes);
+                out.str(" ");
+                out.hex(&cur[..core::cmp::min(wlen, 12)]);
+                out.str("\n");
+                changes = 0;
+                next_report += period;
+            }
+            if interval > 0 {
+                let ts = Timespec {
+                    tv_sec: (interval / 1_000_000) as i64,
+                    tv_nsec: ((interval % 1_000_000) * 1000) as i64,
+                };
+                unsafe {
+                    syscall3(SYS_NANOSLEEP, &ts as *const Timespec as usize, 0, 0);
+                }
+            }
+        }
+        sys_close(fd);
+        sys_exit(0);
+    }
+    // Event monitor: nvt evmon <input_event_path> (prints EV_ABS/EV_KEY/EV_SYN with kernel timestamps)
+    if argc >= 3 && arg_bytes(*argv.add(1)) == b"evmon" {
+        let fd = sys_openat(*argv.add(2));
+        if fd < 0 {
+            out.str("OPEN_ERR\n");
+            sys_exit(3);
+        }
+        out.str("READY\n");
+        let mut buf = [0u8; 24];
+        loop {
+            let mut got = 0usize;
+            while got < 24 {
+                let n = sys_read(fd, buf.as_mut_ptr().add(got), 24 - got);
+                if n <= 0 {
+                    sys_close(fd);
+                    sys_exit(0);
+                }
+                got += n as usize;
+            }
+            let sec = i64::from_le_bytes([buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7]]);
+            let usec = i64::from_le_bytes([buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15]]);
+            let typ = u16::from_le_bytes([buf[16], buf[17]]);
+            let code = u16::from_le_bytes([buf[18], buf[19]]);
+            let val = i32::from_le_bytes([buf[20], buf[21], buf[22], buf[23]]);
+            if typ == 0 || typ == 3 || typ == 1 {
+                out.str("EV ");
+                out.dec(sec as u64);
+                out.str(".");
+                if usec < 100000 { out.str("0"); }
+                if usec < 10000 { out.str("0"); }
+                if usec < 1000 { out.str("0"); }
+                if usec < 100 { out.str("0"); }
+                if usec < 10 { out.str("0"); }
+                out.dec(usec as u64);
+                out.str(" ");
+                out.dec(typ as u64);
+                out.str(" ");
+                out.dec(code as u64);
+                out.str(" ");
+                if val < 0 {
+                    out.str("-");
+                    out.dec((-(val as i64)) as u64);
+                } else {
+                    out.dec(val as u64);
+                }
+                out.str("\n");
+            }
+        }
+    }
     // Helper mode: nvt cat <path> [uid]  (drops uid to read root/system-owned pstore files)
     if argc >= 3 && arg_bytes(*argv.add(1)) == b"cat" {
         let path = *argv.add(2);

@@ -60,7 +60,19 @@ Confirmed on device:
 * `0x51` / `0x53` (power plug out/in), `0x7A/0x7B/0x7C 0x28` (edge limit), `0x7F <subcmd>` accepted.
 * **`0x7D` / `0x7E` (game mode on/off) return `0xFB`** — the firmware rejects them.
 * Stock raw test firmware (`FW_NT36536_HUAXING_TEST.bin`) also rejects `0x7D`.
-* Extended `0x7F` sub-commands `0x00..0x7F` with argument `0` were scanned while a real finger was held stationary on a 120 Hz display. None changed the stationary report cadence from the idle 8.33 ms (120 Hz) to the moving cadence of 4.17 ms (240 Hz). `0x20` with arguments `1..4` also had no effect.
+* Extended `0x7F` sub-commands `0x00..0xFF` with argument `0` were scanned (plus `0x20` with arguments `1..4`). None changed the stationary report cadence from the idle 8.33 ms (120 Hz) to the moving cadence of 4.17 ms (240 Hz). `smooth=0xFF, sensitive=0xFF` was also tested: stationary touch still stays in the idle tick and only emits sparse frames.
+* `nvt dump <addr> <size>` can read live SRAM/register space over the same mailbox (ILM at `0x0`, DLM at `0x100000`).
 * Known extended commands seen in driver disassembly / logs: `0x07/0x08` water polling, `0x0C` jitter, `0x0D` smooth, `0x10..0x19` pen scan, `0x25` pen jitter.
 
 Conclusion so far: the idle (≈ display refresh) ↔ moving (≈ 2× display refresh) cadence switch is firmware-internal and not exposed through any of the tested Oplus/Novatek host commands. Direct command probing is in [`tools/`](tools/) (`kdis.py` annotation disassembler, `parse_hold.py` evdev/report-rate analyzer).
+
+
+## Scan-rate / IRQ findings (2026-12-28, 120 Hz display mode)
+
+* `touch-00` (`/proc/interrupts`, msmgpio 162) is 0 Hz with no finger, and ~240 Hz continuously while a finger is down - both when the finger is held completely still (15 s test, 237-250 Hz per 0.2 s window) and when circling (240.7 Hz). It does not drop to 120 Hz while stationary.
+* Sampling the IC event buffer (`0x130900`, first 6 bytes = finger-0 status/X/Y/width) every ~0.5 ms:
+  * while circling, the tuple changes ~235 times/s (median interval 4.47 ms, 240 Hz grid);
+  * while held still, the tuple stays constant (only rare 1-LSB noise updates), and the gaps between those noise updates are integer multiples of 4.17 ms (e.g. 12.3, 20.6, 29.2, 37.5, 50.2, 75.0, 95.7, 104.2, 170.7, 195.6, 200.1, 303.9, 425.0, 533.4 ms).
+* `evdev` (`getevent -tt`) sees only ~6 SYN frames/s during a still hold: Linux input core suppresses repeated identical ABS values, so evdev frame cadence measures distinct data changes, not the IC scan/IRQ rate. The earlier "idle = 1x refresh, moving = 2x refresh" evdev observation is consistent with 240 Hz sampling where evdev only exposes every 2nd frame when stationary.
+* 24 DLM bytes that change only during movement (e.g. `0x115ca6` 1->2, `0x1163c8` 1->2, `0x116578` 0->0x0F, `0x114b98/99` 6a64->5a5a, `0x114dfa` 2->1, `0x114e06` 5a->50, `0x1157b4` 87->82, plus `0x115c55`, `0x1163c9/3e9/40e/5c9/5d2/629/6c4/6e4/6f8/720/788/7ac/6c6/6c8`) were poked via `nvt chgmon ... <poke_addr> <poke_data> <us>` while holding still. None changed the stationary cadence (0-2 tuple changes per 250 ms; moving baseline is ~55-60).
+* Helper additions: `nvt poke`, `nvt bufmon`, `nvt chgmon` (single-process watch+poke to avoid page interleaving between two `/proc/NVTSPI` users).
