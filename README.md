@@ -79,6 +79,6 @@ Conclusion so far: the idle (≈ display refresh) ↔ moving (≈ 2× display re
 
 ## Delay touch scan slow-down after finger-up
 
-The NT36536 firmware keeps active scan mode for DLM `0x114E78` frames (~120 Hz, stock 120 = ~1 s) after the last touch, then drops to idle scan mode. Setting `0x114E78 = 0x7FFF` (~273 s) keeps it active during gameplay; see [active_scan.md](active_scan.md) and the Magisk module in `magisk/nt36536_active_scan/`.
+The NT36536 firmware keeps active scan mode for DLM `0x114E78` frames (~120 Hz, stock 120 = ~1 s) after the last touch, then drops to idle scan mode. Setting `0x114E78 = 1200` (~10 s at 120 Hz) keeps it active during gameplay; see [active_scan.md](active_scan.md) and the Magisk module in `magisk/nt36536_active_scan/`. (Do not use `0x7FFF`: touch stops being detected after that long timeout eventually expires.)
 
 Important: any `/proc/NVTSPI` memory access moves the chip page register; `nvt` now restores page `0x130900` (`ff 26 12`) after every poke/dump/bufmon/chgmon, otherwise the driver reads garbage and logs checksum mismatch.
