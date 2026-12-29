@@ -48,12 +48,15 @@ echo 0 > /proc/touchpanel/irq_depth
 echo 1 > /proc/touchpanel/irq_depth
 ```
 
-The touch IC reloads its DLM configuration on display off/on, so
-`magisk/nt36536_active_scan/service.sh` applies both:
-* `0x114e78 = 1200` (`b004`) — active scan timeout (~10 s)
-* `0x114abd = 1` (`01`) — skip the `0x6d96` edge hold filter
+The touch IC reloads its DLM configuration on display off/on. Module v4.1
+bakes both values into the DLM image loaded by the patched firmware
+(`0x114e78 = 0x04b0`, `0x114abd = 01`), so they survive firmware reloads and
+screen off/on automatically. In stock-firmware fallback mode
+(`disable_fw_patch`), `service.sh` applies the same two values at runtime on
+boot and on every screen wake. Details are in
+[first_frame_down.md](first_frame_down.md) and
+[active_scan.md](active_scan.md).
 
-on boot and on every screen wake.
-
-Revert: `nvt poke 0x114abd 00 0 1` (or remove the module and reboot), or
-reload stock firmware with `echo 1 > /proc/touchpanel/tp_fw_update`.
+Revert: create `disable_fw_patch` in the module directory, or remove the
+module, then reboot; or reload stock firmware with
+`echo 1 > /proc/touchpanel/tp_fw_update`.

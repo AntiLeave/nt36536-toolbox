@@ -1,6 +1,6 @@
 id=nt36536_active_scan
-name=NT36536 Active Scan + Edge Filter Off
-version=v3.1
-versionCode=4
+name=NT36536 Active Scan + Edge Filter Off + First-Frame Down
+version=v4.1
+versionCode=6
 author=nvt-toolbox
-description=Keeps the Novatek NT36536 touch IC in active scan mode for ~10 s after finger-up (DLM 0x114E78: 120 -> 1200) and disables the edge-tap hold filter (DLM 0x114ABD: 0 -> 1), re-applied on every screen wake.
+description=Patched NT36536 FAE reports first-frame candidates directly as DOWN (state 1) instead of spending one scan frame in state 3; DLM image also bakes in ~10 s active scan (DLM 0x114E78=1200) and edge/grip filter bypass (DLM 0x114ABD=1), so all fixes survive firmware reloads.

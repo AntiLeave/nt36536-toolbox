@@ -1,37 +1,45 @@
 #!/system/bin/sh
-# Magisk late_start service for NT36536:
-#   1. keep active scan mode after finger-up (DLM 0x114E78 = 1200);
-#   2. bypass the edge/grip tap-hold filter (DLM 0x114ABD = 1).
+# Magisk late_start service for NT36536.
 #
-# Stock firmware keeps its active scan mode for DLM 0x114E78 (signed 16-bit,
-# in ~120 Hz frames; stock 120 = ~1 s) after the last finger is lifted, then
-# drops to idle scan mode. Raising this field to 1200 (~10 s at 120 Hz,
-# ~8.3 s at 144 Hz) keeps short pauses between taps in active scan mode while
-# still expiring normally. (0x7FFF breaks touch once the timeout finally
-# expires, so keep the value moderate.)
+# Patched FAE firmware (FW_NT36536_HUAXING_FAE.img in this module) carries:
+#   - ILM 0x1e5aa and 0x1e5b4: movi ...,3 -> movi ...,1, so a new touch
+#     starts at state 1 (DOWN) instead of state 3 (candidate, skipped by the
+#     report stage until the next scan frame);
+#   - DLM 0x114abd = 1 (CPU address; DLM offset 0x14abd): bypass the
+#     edge/grip tap-hold filter in 0x6dfc/0x6578;
+#   - DLM 0x114e78 = 0x04b0 (1200, ~10 s at 120 Hz / ~8.3 s at 144 Hz):
+#     keep active scan mode after finger-up instead of stock 0x0078 (~1 s).
+# All region/header CRCs and the file-level CheckSum are updated.
 #
-# DLM 0x114ABD is checked at the top of 0x6DFC. When non-zero, firmware skips
-# 0x6D96 (edge-zone tracking + 0x6578 slot hold/release logic), which otherwise
-# clears a new edge touch's slot state for ~8 frames (~70 ms) before reporting
-# it. Setting 0x114ABD = 1 makes edge taps report at the same latency as
-# center taps.
+# On boot the stock DT-loaded firmware is replaced by this image through
+# /proc/touchpanel/tp_fw_update. The FAE file is bind-mounted over the stock
+# /odm file in the init mount namespace (with an SELinux label ueventd can
+# read) so requests by the touch driver use the patched image. The driver
+# caches the image in g_fw_buf, so later resets and screen off/on reload the
+# patched firmware (including the two patched DLM bytes) automatically.
 #
-# The touch IC reloads its config on display off/on, so re-apply both values
-# on every screen wake. While poking, temporarily disable the touch IRQ so the
-# driver cannot read the event buffer with the chip page register moved; the
-# nvt helper restores the event-buffer page (0x130900) before returning.
+# To revert to stock firmware: create disable_fw_patch in this module directory
+# and reboot. In that fallback mode the old runtime DLM poke loop is used.
 
 MODDIR=${0%/*}
 BIN="$MODDIR/nvt"
+FW_PATCH="$MODDIR/FW_NT36536_HUAXING_FAE.img"
+FW_TARGET="/odm/firmware/tp/24924/FW_NT36536_HUAXING_FAE.img"
+FW_LOAD="/proc/touchpanel/tp_fw_update"
 LOG=/data/local/tmp/nt36536_active_scan.log
 BL=/sys/class/backlight/panel0-backlight/brightness
 IRQ=/proc/touchpanel/irq_depth
 
 log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG" 2>/dev/null; }
 
-# Wait for the Novatek SPI proc node and Android boot completion.
+# Wait for the Novatek SPI proc node, firmware-load node and Android boot.
 i=0
 while [ ! -e /proc/NVTSPI ] && [ $i -lt 120 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+i=0
+while [ ! -e "$FW_LOAD" ] && [ $i -lt 120 ]; do
     sleep 1
     i=$((i + 1))
 done
@@ -40,31 +48,64 @@ while [ "$(getprop sys.boot_completed)" != "1" ]; do
 done
 sleep 2
 
-apply() {
+irq_depth() {
+    sed -n 's/^depth:\([0-9][0-9]*\).*/\1/p' "$IRQ" 2>/dev/null
+}
+
+apply_dlm() {
     [ -e /proc/NVTSPI ] || return
-    if [ -w "$IRQ" ]; then
-        echo 0 > "$IRQ" 2>/dev/null
-    fi
+    local d
+    d=$(irq_depth)
+    [ "$d" = "0" ] && echo 0 > "$IRQ" 2>/dev/null
     "$BIN" poke 0x114e78 b004 0 1 >/dev/null 2>&1
     "$BIN" poke 0x114abd 01 0 1 >/dev/null 2>&1
-    if [ -w "$IRQ" ]; then
-        echo 1 > "$IRQ" 2>/dev/null
-    fi
+    [ "$d" = "0" ] && echo 1 > "$IRQ" 2>/dev/null
     log "applied 0x114e78=1200 (10s) + 0x114abd=1 (edge filter off)"
 }
 
-last=0
-while true; do
-    br=$(cat "$BL" 2>/dev/null)
-    case "$br" in
-        ''|*[!0-9]*) br=0 ;;
-    esac
-    if [ "$br" -gt 0 ] 2>/dev/null; then cur=1; else cur=0; fi
-    if [ "$cur" != "$last" ]; then
-        if [ "$cur" = "1" ]; then
-            apply
+if [ -f "$MODDIR/disable_fw_patch" ]; then
+    # Stock-firmware fallback: apply the DLM fixes at runtime after boot and
+    # after every screen off->on transition (the IC reloads stock DLM on reset).
+    log "fw patch disabled by disable_fw_patch; using stock firmware + runtime DLM pokes"
+    apply_dlm
+    last=0
+    while true; do
+        br=$(cat "$BL" 2>/dev/null)
+        case "$br" in
+            ''|*[!0-9]*) br=0 ;;
+        esac
+        if [ "$br" -gt 0 ] 2>/dev/null; then cur=1; else cur=0; fi
+        if [ "$cur" != "$last" ]; then
+            if [ "$cur" = "1" ]; then
+                apply_dlm
+            fi
+            last=$cur
         fi
-        last=$cur
-    fi
-    sleep 0.2
-done
+        sleep 0.2
+    done
+fi
+
+# Normal patched-firmware mode: mount patched FAE and load it once.
+if [ ! -f "$FW_PATCH" ] || [ ! -e "$FW_LOAD" ]; then
+    log "patched fw or tp_fw_update missing; skip firmware load"
+    exit 0
+fi
+
+chmod 644 "$FW_PATCH" 2>/dev/null
+chcon u:object_r:vendor_configs_file:s0 "$FW_PATCH" 2>/dev/null
+if [ -x /system/bin/nsenter ]; then
+    /system/bin/nsenter -t 1 -m -- mount -o bind "$FW_PATCH" "$FW_TARGET" 2>/dev/null
+else
+    mount -o bind "$FW_PATCH" "$FW_TARGET" 2>/dev/null
+fi
+
+want=$(md5sum "$FW_PATCH" 2>/dev/null | cut -d' ' -f1)
+got=$(md5sum "$FW_TARGET" 2>/dev/null | cut -d' ' -f1)
+if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    log "bind mount verification failed ($want != $got); using stock firmware"
+    exit 0
+fi
+
+log "mounted patched FAE over $FW_TARGET; loading firmware"
+echo 1 > "$FW_LOAD" 2>/dev/null
+log "firmware load finished (0x114abd=1, 0x114e78=1200 baked into DLM)"

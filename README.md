@@ -83,6 +83,20 @@ The NT36536 firmware keeps active scan mode for DLM `0x114E78` frames (~120 Hz, 
 
 ## Edge tap latency
 
-Edge taps are held by the firmware's edge/grip filter (`0x6dfc` -> `0x6d96` -> `0x6578`), which clears the slot state for ~8 frames before reporting. Setting DLM `0x114ABD = 1` makes `0x6dfc` skip that filter, so edge taps report immediately like center taps. The Magisk module applies both `0x114E78=1200` and `0x114ABD=1` on every screen wake; details are in [edge_delay.md](edge_delay.md).
+Edge taps are held by the firmware's edge/grip filter (`0x6dfc` -> `0x6d96` -> `0x6578`), which clears the slot state for ~8 frames before reporting. Setting DLM `0x114ABD = 1` makes `0x6dfc` skip that filter, so edge taps report immediately like center taps. Details are in [edge_delay.md](edge_delay.md).
+
+## First-frame DOWN firmware patch
+
+The remaining one-frame first-touch delay was the state machine's candidate
+confirmation: output slot state went `3` (candidate, skipped) on the first
+frame, then `1` (DOWN) + event on the next frame. The state-3 stores are in the
+`0x1e348..0x1e6bc` block of ILM `0x1cf90` (not the `0x1de` block). Patching
+ILM `0x1e5aa: 84 03 -> 84 01` and `0x1e5b4: 84 a3 -> 84 a1` makes the first
+frame report state `1` directly (next frame `2` move, one DOWN/UP per tap).
+The patched FAE also bakes `DLM 0x114ABD=01` and `DLM 0x114E78=b004` into the
+DLM image, and updates the per-region CRCs, header self-CRCs and file
+CheckSum. The Magisk module mounts/loads this image once at boot; the driver
+caches it for later resets and screen off/on. Details and rollback
+(`disable_fw_patch`) are in [first_frame_down.md](first_frame_down.md).
 
 Important: any `/proc/NVTSPI` memory access moves the chip page register; `nvt` now restores page `0x130900` (`ff 26 12`) after every poke/dump/bufmon/chgmon, otherwise the driver reads garbage and logs checksum mismatch.

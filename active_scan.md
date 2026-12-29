@@ -62,18 +62,30 @@ touch.
 
 ## Magisk module
 
-`magisk/nt36536_active_scan/`:
+`magisk/nt36536_active_scan/` (v4.1):
 
 * `module.prop`
-* `service.sh` – waits for `/proc/NVTSPI` + boot completion, watches the panel
-  backlight (`/sys/class/backlight/panel0-backlight/brightness`) and applies
-  both `0x114E78 = 1200` (active scan timeout) and `0x114ABD = 1` (disable
-  edge-tap hold filter, see [edge_delay.md](edge_delay.md)) on boot and on
-  every screen wake (the touch IC reloads its DLM config on display off/on,
-  so the values have to be re-applied on wake). Log:
-  `/data/local/tmp/nt36536_active_scan.log`.
+* `FW_NT36536_HUAXING_FAE.img` – patched firmware with:
+  * ILM first-frame DOWN patch (`0x1e5aa`/`0x1e5b4`: state 3 -> 1), see
+    [first_frame_down.md](first_frame_down.md);
+  * DLM `0x114E78 = 0x04b0` (1200, ~10 s active-scan timeout) baked in at DLM
+    offset `0x14e78`;
+  * DLM `0x114ABD = 01` (disable edge/grip hold filter) baked in at DLM offset
+    `0x14abd`;
+  * all region/header CRCs and file CheckSum updated.
+* `service.sh` – waits for `/proc/NVTSPI`, `/proc/touchpanel/tp_fw_update` and
+  boot completion, then bind-mounts the module FAE over
+  `/odm/firmware/tp/24924/FW_NT36536_HUAXING_FAE.img` in the init mount
+  namespace (SELinux label `u:object_r:vendor_configs_file:s0`) and triggers
+  `echo 1 > /proc/touchpanel/tp_fw_update` once. The driver caches the image
+  in `g_fw_buf`, so touch-IC resets and display off/on reload the patched
+  firmware and baked DLM values automatically (no screen-wake poke loop in
+  normal mode). Log: `/data/local/tmp/nt36536_active_scan.log`.
 * `nvt` – helper built from this repo (`src/main.rs`), aarch64 static ELF.
 
 Install: copy the folder to `/data/adb/modules/nt36536_active_scan` as root and
-reboot. Revert: remove the module and reboot (`echo 1 > /proc/touchpanel/tp_fw_update`
-reloads stock firmware immediately).
+reboot. Fallback/rollback: create
+`/data/adb/modules/nt36536_active_scan/disable_fw_patch` and reboot; the
+service then skips the patched firmware and uses the old runtime DLM poke loop
+(`0x114e78=b004`, `0x114abd=01` on boot and every screen wake) with stock
+firmware. Removing the module and rebooting restores stock behavior.
