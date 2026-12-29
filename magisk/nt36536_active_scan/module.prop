@@ -1,6 +1,6 @@
 id=nt36536_active_scan
-name=NT36536 Active Scan (10s post-touch timeout)
-version=v3.0
-versionCode=3
+name=NT36536 Active Scan + Edge Filter Off
+version=v3.1
+versionCode=4
 author=nvt-toolbox
-description=Keeps the Novatek NT36536 touch IC in active scan mode for ~10 s after finger-up (DLM 0x114E78: 120 -> 1200, ~120 Hz frames), re-applied on every screen wake.
+description=Keeps the Novatek NT36536 touch IC in active scan mode for ~10 s after finger-up (DLM 0x114E78: 120 -> 1200) and disables the edge-tap hold filter (DLM 0x114ABD: 0 -> 1), re-applied on every screen wake.

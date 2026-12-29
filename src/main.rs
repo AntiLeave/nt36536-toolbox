@@ -383,6 +383,115 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
         sys_close(fd);
         sys_exit(0);
     }
+    // Multi-region change monitor: nvt mon <samples> <interval_us> <addr_hex>:<size_hex> [...]
+    // Reads all regions each cycle and prints only changed regions with a monotonic timestamp.
+    if argc >= 5 && arg_bytes(*argv.add(1)) == b"mon" {
+        let samples = parse_u64(arg_bytes(*argv.add(2))).unwrap_or(100);
+        let interval = parse_u64(arg_bytes(*argv.add(3))).unwrap_or(1000);
+        let nreg = argc - 4;
+        if nreg == 0 || nreg > 8 {
+            out.str("BAD_REGS\n");
+            sys_exit(2);
+        }
+        let mut addrs = [0u32; 8];
+        let mut sizes = [0usize; 8];
+        let mut ok = true;
+        for r in 0..nreg {
+            let spec = arg_bytes(*argv.add(4 + r));
+            let mut colon = None;
+            for j in 0..spec.len() {
+                if spec[j] == b':' {
+                    colon = Some(j);
+                    break;
+                }
+            }
+            let ci = match colon {
+                Some(c) if c > 0 && c + 1 < spec.len() => c,
+                _ => {
+                    ok = false;
+                    break;
+                }
+            };
+            let a = match parse_hex_num(&spec[..ci]) {
+                Some(v) => v as u32,
+                None => {
+                    ok = false;
+                    break;
+                }
+            };
+            let sz = match parse_hex_num(&spec[ci + 1..]) {
+                Some(v) => v as usize,
+                None => {
+                    ok = false;
+                    break;
+                }
+            };
+            let off = (a & 0x7f) as usize;
+            if sz == 0 || sz > 128 || off + sz > 128 {
+                ok = false;
+                break;
+            }
+            addrs[r] = a;
+            sizes[r] = sz;
+        }
+        if !ok {
+            out.str("BAD_SPEC\n");
+            sys_exit(2);
+        }
+        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        if fd < 0 {
+            out.str("OPEN_ERR\n");
+            sys_exit(3);
+        }
+        let mut prev = [[0u8; 128]; 8];
+        let mut cur = [0u8; 128];
+        let mut have = [false; 8];
+        let mut tx = [0u8; 130];
+        let mut rx = [0u8; 130];
+        let mut i = 0u64;
+        while i < samples {
+            for r in 0..nreg {
+                let a = addrs[r];
+                let sz = sizes[r];
+                let page = [0xffu8, ((a >> 15) & 0xff) as u8, ((a >> 7) & 0xff) as u8];
+                let off = (a & 0x7f) as usize;
+                tx[0] = off as u8;
+                let n = sz + 1;
+                xfer_silent(fd, true, &page, core::ptr::null_mut());
+                let t = mono_us();
+                let _ = xfer_rx(fd, false, &tx[..n], &mut rx[..n]);
+                cur[..sz].copy_from_slice(&rx[1..n]);
+                let changed = if have[r] {
+                    &prev[r][..sz] != &cur[..sz]
+                } else {
+                    true
+                };
+                if changed {
+                    out.dec(t);
+                    out.str(" ");
+                    out.hex(&[(a >> 24) as u8, (a >> 16) as u8, (a >> 8) as u8, a as u8]);
+                    out.str(" ");
+                    out.hexdump(&cur[..sz]);
+                    out.str("\n");
+                    prev[r][..sz].copy_from_slice(&cur[..sz]);
+                    have[r] = true;
+                }
+            }
+            if interval > 0 {
+                let ts = Timespec {
+                    tv_sec: (interval / 1_000_000) as i64,
+                    tv_nsec: ((interval % 1_000_000) * 1000) as i64,
+                };
+                unsafe {
+                    syscall3(SYS_NANOSLEEP, &ts as *const Timespec as usize, 0, 0);
+                }
+            }
+            i += 1;
+        }
+        restore_event_page(fd);
+        sys_close(fd);
+        sys_exit(0);
+    }
     // Buffer monitor: nvt bufmon <addr_hex> <size_hex> <samples> <interval_us> [out_mask_hex]
     // Repeatedly reads chip memory and prints one hex line per sample with a monotonic timestamp.
     if argc >= 6 && arg_bytes(*argv.add(1)) == b"bufmon" {
@@ -595,6 +704,49 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
             }
             out.bytes(&buf[..n as usize]);
         }
+        sys_close(fd);
+        sys_exit(0);
+    }
+    // Fast dump mode: nvt fastdump <start_hex> <size_hex> (512-byte SPI reads, one hex line per chunk)
+    if argc >= 4 && arg_bytes(*argv.add(1)) == b"fastdump" {
+        let start = parse_hex_num(arg_bytes(*argv.add(2))).unwrap_or(0);
+        let size = parse_hex_num(arg_bytes(*argv.add(3))).unwrap_or(0) as usize;
+        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        if fd < 0 {
+            out.str("OPEN_ERR\n");
+            sys_exit(3);
+        }
+        let mut addr = start;
+        let end = start + size as u64;
+        let mut tx = [0u8; 550];
+        let mut rx = [0u8; 550];
+        while addr < end {
+            let chunk = core::cmp::min(511, (end - addr) as usize);
+            let off = (addr & 0x7f) as u8;
+            xfer_silent(
+                fd,
+                true,
+                &[0xff, ((addr >> 15) & 0xff) as u8, ((addr >> 7) & 0xff) as u8],
+                core::ptr::null_mut(),
+            );
+            let n = chunk + 1;
+            tx[0] = off;
+            let ret = xfer_rx(fd, false, &tx[..n], &mut rx[..n]);
+            out.str("0x");
+            out.hexbyte(((addr >> 24) & 0xff) as u8);
+            out.hexbyte(((addr >> 16) & 0xff) as u8);
+            out.hexbyte(((addr >> 8) & 0xff) as u8);
+            out.hexbyte((addr & 0xff) as u8);
+            out.str(" ");
+            if ret < 0 {
+                out.str("ERR");
+            } else {
+                out.hexdump(&rx[1..n]);
+            }
+            out.str("\n");
+            addr += chunk as u64;
+        }
+        restore_event_page(fd);
         sys_close(fd);
         sys_exit(0);
     }

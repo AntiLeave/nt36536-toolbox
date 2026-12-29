@@ -81,4 +81,8 @@ Conclusion so far: the idle (≈ display refresh) ↔ moving (≈ 2× display re
 
 The NT36536 firmware keeps active scan mode for DLM `0x114E78` frames (~120 Hz, stock 120 = ~1 s) after the last touch, then drops to idle scan mode. Setting `0x114E78 = 1200` (~10 s at 120 Hz) keeps it active during gameplay; see [active_scan.md](active_scan.md) and the Magisk module in `magisk/nt36536_active_scan/`. (Do not use `0x7FFF`: touch stops being detected after that long timeout eventually expires.)
 
+## Edge tap latency
+
+Edge taps are held by the firmware's edge/grip filter (`0x6dfc` -> `0x6d96` -> `0x6578`), which clears the slot state for ~8 frames before reporting. Setting DLM `0x114ABD = 1` makes `0x6dfc` skip that filter, so edge taps report immediately like center taps. The Magisk module applies both `0x114E78=1200` and `0x114ABD=1` on every screen wake; details are in [edge_delay.md](edge_delay.md).
+
 Important: any `/proc/NVTSPI` memory access moves the chip page register; `nvt` now restores page `0x130900` (`ff 26 12`) after every poke/dump/bufmon/chgmon, otherwise the driver reads garbage and logs checksum mismatch.

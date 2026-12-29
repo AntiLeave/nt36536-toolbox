@@ -67,9 +67,11 @@ touch.
 * `module.prop`
 * `service.sh` – waits for `/proc/NVTSPI` + boot completion, watches the panel
   backlight (`/sys/class/backlight/panel0-backlight/brightness`) and applies
-  `0x114E78 = 1200` (IRQ-gated, page restored) on boot and on every screen
-  wake (the touch IC reloads its DLM config on display off/on, so the value
-  has to be re-applied on wake). Log: `/data/local/tmp/nt36536_active_scan.log`.
+  both `0x114E78 = 1200` (active scan timeout) and `0x114ABD = 1` (disable
+  edge-tap hold filter, see [edge_delay.md](edge_delay.md)) on boot and on
+  every screen wake (the touch IC reloads its DLM config on display off/on,
+  so the values have to be re-applied on wake). Log:
+  `/data/local/tmp/nt36536_active_scan.log`.
 * `nvt` – helper built from this repo (`src/main.rs`), aarch64 static ELF.
 
 Install: copy the folder to `/data/adb/modules/nt36536_active_scan` as root and
