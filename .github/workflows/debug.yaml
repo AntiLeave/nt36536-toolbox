@@ -36,7 +36,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: nt36536-toolbox-modules
-          archive: false
+          archive: true
           path: |
             ./dist/*.zip
             ./dist/SHA256SUMS.txt
