@@ -100,3 +100,21 @@ caches it for later resets and screen off/on. Details and rollback
 (`disable_fw_patch`) are in [first_frame_down.md](first_frame_down.md).
 
 Important: any `/proc/NVTSPI` memory access moves the chip page register; `nvt` now restores page `0x130900` (`ff 26 12`) after every poke/dump/bufmon/chgmon, otherwise the driver reads garbage and logs checksum mismatch.
+
+## Smooth / sensitivity levels (firmware analysis)
+
+`smooth_level` (`0x7F 0x0D` -> DLM `0x115761`) and `sensitive_level`
+(`0x7F 0x0C` -> DLM `0x115762`) are not numeric strength scales:
+
+* `smooth_level` only selects whether the adaptive smoothing breakpoints come
+  from the runtime config or the fixed values `40/180`; the current DLM config
+  already stores `40/180`, so all DT smooth levels currently behave the same.
+  The actual smoothing window (`t0/t1`) is in DLM config `0x114e54/0x114e55`.
+* `sensitive_level` selects the coordinate stabilizer deadzone
+  (`T = 8 * raw` internal units = `0.8 * raw` display px) and a
+  low-speed gate; `raw=0xFF` is a special scene-default path, not the maximum
+  sensitivity. The proc node writes a DT index; a negative value writes a raw
+  byte directly.
+
+Details, address map, units and the pending test plan are in
+[smooth.md](smooth.md).
