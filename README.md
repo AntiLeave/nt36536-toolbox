@@ -13,6 +13,26 @@ adb -s <serial> push target/aarch64-linux-android/release/nvt /data/local/tmp/nv
 adb -s <serial> shell chmod 755 /data/local/tmp/nvt
 ```
 
+To build the helper and package every Magisk module under `magisk/`:
+
+```powershell
+pwsh -NoProfile -File .\build.ps1
+```
+
+Outputs are written to `dist/`:
+
+- `nt36536_active_scan-v4.2.zip` — module files with the freshly built `nvt`
+  binary injected;
+- `nt36536_display_latency-v1.1.zip` — overlay module files;
+- `SHA256SUMS.txt`.
+
+GitHub Actions runs the same `build.ps1`:
+
+- `.github/workflows/debug.yaml` builds and uploads the module zips on every
+  push / pull request;
+- `.github/workflows/release.yaml` builds and attaches the zips and checksums
+  to a GitHub Release when a `v*` tag is pushed (or manually dispatched).
+
 ## Why
 
 `oplus_bsp_tp_novatek_common.ko` creates `/proc/NVTSPI` and `/proc/NVTModeSet` via `nvt_flash_proc_init()`.

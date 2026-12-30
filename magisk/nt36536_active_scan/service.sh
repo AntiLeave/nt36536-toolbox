@@ -28,6 +28,10 @@
 MODDIR=${0%/*}
 BIN="$MODDIR/nvt"
 FW_PATCH="$MODDIR/FW_NT36536_HUAXING_FAE.img"
+
+# Zip extraction may not preserve the executable bit; make sure the helper
+# installed from a packaged module can be executed directly.
+chmod 755 "$BIN" 2>/dev/null
 FW_TARGET="/odm/firmware/tp/24924/FW_NT36536_HUAXING_FAE.img"
 FW_LOAD="/proc/touchpanel/tp_fw_update"
 LOG=/data/local/tmp/nt36536_active_scan.log

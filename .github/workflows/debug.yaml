@@ -1,0 +1,42 @@
+name: nt36536-toolbox CI
+
+on:
+  push:
+    branches:
+      - '*'
+    paths:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-msvc
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          cache-all-crates: "true"
+
+      - name: Build and package modules
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: nt36536-toolbox-modules
+          archive: false
+          path: |
+            ./dist/*.zip
+            ./dist/SHA256SUMS.txt
