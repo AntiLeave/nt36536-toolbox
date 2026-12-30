@@ -2,12 +2,16 @@
 name = "nt36536-toolbox"
 version = "0.1.0"
 edition = "2021"
-description = "Raw ARM64 helper for the NT36536 touch controller debug proc interface"
+description = "Raw ARM64 helpers for the NT36536 touch controller: debug proc mailbox tool and merged touch/stylus input relay"
 license = "MIT"
 
 [[bin]]
 name = "nvt"
 path = "src/main.rs"
+
+[[bin]]
+name = "touchmerge"
+path = "src/touchmerge.rs"
 
 [profile.release]
 opt-level = "s"

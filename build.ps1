@@ -17,6 +17,8 @@ try {
 
 $builtBin = Join-Path $root "target\$target\release\nvt"
 if (-not (Test-Path $builtBin)) { throw "Built binary not found: $builtBin" }
+$builtMerge = Join-Path $root "target\$target\release\touchmerge"
+if (-not (Test-Path $builtMerge)) { throw "Built binary not found: $builtMerge" }
 
 if (Test-Path $stageRoot) { Remove-Item -Recurse -Force $stageRoot }
 New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
@@ -43,6 +45,9 @@ foreach ($mod in $modules) {
     # Modules carrying the helper get the freshly built binary from Cargo.
     if (Test-Path (Join-Path $mod.FullName "nvt")) {
         Copy-Item -Force $builtBin (Join-Path $staging "nvt")
+    }
+    if (Test-Path (Join-Path $mod.FullName "touchmerge")) {
+        Copy-Item -Force $builtMerge (Join-Path $staging "touchmerge")
     }
 
     $zipName = "$id-$version.zip"

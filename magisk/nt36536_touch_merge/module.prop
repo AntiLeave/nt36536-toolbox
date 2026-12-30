@@ -1,0 +1,6 @@
+id=nt36536_touch_merge
+name=NT36536 Touch + Stylus Merge
+version=v1.0
+versionCode=1
+author=HLMC
+description=Merges the NT36536 touchscreen (event4) and stylus (event6) into one multi-touch uinput device so finger and stylus are delivered as simultaneous touch points in the same MotionEvent stream. Requires the patched NT36536 firmware for pen-mode finger reporting.
