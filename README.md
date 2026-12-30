@@ -120,3 +120,13 @@ Important: any `/proc/NVTSPI` memory access moves the chip page register; `nvt` 
 
 Details, address map, units and the pending test plan are in
 [smooth.md](smooth.md).
+
+## Display pipeline latency / SF phase offsets
+
+The 144 Hz display pipeline analysis found that `/vendor/etc/display/advanced_sf_offsets.xml`
+sets SF/app work durations to ~149% of the frame period, adding about 1.3
+frames of SurfaceFlinger scheduling latency. `magisk/nt36536_display_latency/`
+(v1.0) overlays this XML with tuned per-refresh-rate durations for
+30/48/50/60/90/120/144 Hz (plus fallback entries). It was verified after boot
+that the overlay is active and every mode switches to its tuned phase values.
+Details and rollback are in [display_latency.md](display_latency.md).

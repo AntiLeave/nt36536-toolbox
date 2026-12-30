@@ -1,0 +1,6 @@
+id=nt36536_display_latency
+name=OPD2413 Display SF Latency (advanced_sf_offsets overlay)
+version=v1.0
+versionCode=1
+author=nvt-toolbox
+description=Overlays /vendor/etc/display/advanced_sf_offsets.xml with tuned SurfaceFlinger/App work durations for 30/48/50/60/90/120/144 Hz (plus 20/24/40/180/240 fallback entries), reducing the 144 Hz desired-vsync to present-fence latency by ~1.3 frames.
