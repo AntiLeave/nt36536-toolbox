@@ -1,5 +1,7 @@
 //! Raw Linux aarch64 syscall wrappers and minimal libc memory shims.
 
+use core::ffi::c_void;
+
 const SYS_OPENAT: usize = 56;
 const SYS_CLOSE: usize = 57;
 const SYS_READ: usize = 63;
@@ -112,10 +114,11 @@ pub(crate) fn mono_us() -> u64 {
 ///
 /// `dst` must be valid for writes of `n` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn memset(dst: *mut u8, c: i32, n: usize) -> *mut u8 {
+pub unsafe extern "C" fn memset(dst: *mut c_void, c: i32, n: usize) -> *mut c_void {
+    let p = dst.cast::<u8>();
     let mut i = 0;
     while i < n {
-        core::ptr::write_volatile(dst.add(i), c as u8);
+        core::ptr::write_volatile(p.add(i), c as u8);
         i += 1;
     }
     dst
@@ -138,10 +141,16 @@ pub unsafe extern "C" fn strlen(s: *const u8) -> usize {
 /// `dst` must be valid for writes of `n` bytes and `src` must be valid for
 /// reads of `n` bytes; the two regions must not overlap.
 #[no_mangle]
-pub unsafe extern "C" fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+pub unsafe extern "C" fn memcpy(
+    dst: *mut c_void,
+    src: *const c_void,
+    n: usize,
+) -> *mut c_void {
+    let d = dst.cast::<u8>();
+    let s = src.cast::<u8>();
     let mut i = 0;
     while i < n {
-        core::ptr::write_volatile(dst.add(i), core::ptr::read_volatile(src.add(i)));
+        core::ptr::write_volatile(d.add(i), core::ptr::read_volatile(s.add(i)));
         i += 1;
     }
     dst
@@ -152,14 +161,20 @@ pub unsafe extern "C" fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut 
 /// `dst` must be valid for writes of `n` bytes and `src` must be valid for
 /// reads of `n` bytes; the two regions may overlap.
 #[no_mangle]
-pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+pub unsafe extern "C" fn memmove(
+    dst: *mut c_void,
+    src: *const c_void,
+    n: usize,
+) -> *mut c_void {
+    let d = dst.cast::<u8>();
+    let s = src.cast::<u8>();
     if (dst as usize) <= (src as usize) || (dst as usize) >= (src as usize) + n {
         memcpy(dst, src, n)
     } else {
         let mut i = n;
         while i > 0 {
             i -= 1;
-            core::ptr::write_volatile(dst.add(i), core::ptr::read_volatile(src.add(i)));
+            core::ptr::write_volatile(d.add(i), core::ptr::read_volatile(s.add(i)));
         }
         dst
     }
@@ -169,11 +184,13 @@ pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut
 ///
 /// `a` and `b` must each be valid for reads of `n` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+pub unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
+    let pa = a.cast::<u8>();
+    let pb = b.cast::<u8>();
     let mut i = 0;
     while i < n {
-        let x = core::ptr::read_volatile(a.add(i));
-        let y = core::ptr::read_volatile(b.add(i));
+        let x = core::ptr::read_volatile(pa.add(i));
+        let y = core::ptr::read_volatile(pb.add(i));
         if x != y {
             return x as i32 - y as i32;
         }
