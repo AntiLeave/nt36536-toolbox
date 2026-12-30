@@ -1,7 +1,8 @@
 # 显示链路延时检查（OPD2413 / 144Hz）
 
 状态：已完成测量，并已通过 Magisk overlay 模块
-`magisk/nt36536_display_latency/` 持久化（v1.0，已在真机重启验证）。
+`magisk/nt36536_display_latency/` 持久化（v1.1；含开机 144Hz 锁定，
+已在真机重启验证）。
 
 ## 1. 当前显示配置
 
@@ -124,17 +125,31 @@ Arcaea/SF 增加调度开销，使应用 ready 时间变差，但内核侧相位
 
 ```text
 module.prop
+service.sh
 system/vendor/etc/display/advanced_sf_offsets.xml
 ```
 
 安装到 `/data/adb/modules/nt36536_display_latency/` 后重启；Magisk 自动把
-`system/vendor/...` overlay 到 `/vendor/...`。本机重启后核对：
+`system/vendor/...` overlay 到 `/vendor/...`。
+
+> v1.1 新增 `service.sh`：开机完成后把 `peak/min_refresh_rate` 设为 144，
+> 并通过 `service call SurfaceFlinger 1035 i32 6` 把活跃显示模式锁在
+> 144Hz，重启后前 60 秒内重复确认，避免被 Scene/系统 VRR 服务改回 120Hz。
+> 之前 `game_latency_fix` 的 settings 在重启后会被覆盖回 `peak=120/min=0`，
+> 导致 144Hz 的 XML 条目根本没生效；锁定后实测开机即处于 mode id=6（144Hz）。
+
+本机重启后核对（v1.1）：
 
 * `/vendor/etc/display/advanced_sf_offsets.xml` MD5
   `375b03f8eb4874345064af82df75fadc`；
-* 开机默认 120Hz 时 SF 已直接采用优化值：
-  `app phase=466667ns`, `SF phase=7166667ns`, `app duration=6.7ms`,
-  `SF duration=1.166ms`。
+* 开机后 `mActiveSfDisplayMode` 直接为 id=6 / 144.00002Hz，
+  `debugDisplayModeByBackdoorPid=service`；之后 ColorOS/Scene 会把
+  `settings peak_refresh_rate/min_refresh_rate` 再改回 `120/0`，但
+  SurfaceFlinger 的 backdoor 144Hz 锁定仍然保持，实测 `--latency`
+  帧周期和 `mActiveSfDisplayMode` 都保持 144Hz；
+* 144Hz 下 SF 采用优化值：
+  `app phase=463889ns`, `SF phase=5763889ns`, `app duration=5.3ms`,
+  `SF duration=1.180555ms`（内部值 `1180555ns`）。
 
 ### 各模式优化参数
 
@@ -182,4 +197,42 @@ reboot
 
 或者创建 `/data/adb/modules/nt36536_display_latency/disable` 后重启（Magisk 禁用模块）。
 恢复后 `/vendor/etc/display/advanced_sf_offsets.xml` 回到 stock 文件（MD5
-`b624222df7041aa26ac1d24cfd3f5aa4`）。
+`b624222df7041aa26ac1d24cfd3f5aa4`）；`service.sh` 的 144Hz 锁定也会一并失效，
+系统回到默认 120Hz。
+
+## 6. 进一步尝试（均为负结果/保持现状）
+
+在 v1.0 XML 基础上继续尝试降低剩余延迟，结论如下：
+
+- **SF/App 相位扫描**（144Hz，Arcaea，`1047` 运行时）：保持 App phase
+  约 `0.08ms` 时，把 `SfDurationPercentage` 从 17% 依次降到 12/7/5/3/2/1%
+  （同时用 `AppDuration = P - SF - 0.08ms` 维持 App 唤醒点）。在场景稳定、
+  交替采样（每档 600+ 帧）时总延迟约 2.77~2.78 帧，各档差异 <0.02 帧
+  （<0.1ms）；早期看到的小幅下降来自不同时间点游戏画面负载变化。也测试了
+  `AppDuration` 只改小 App phase（同 SF 17%），无收益；把 `AppDuration`
+  加到超过 `P - SF` 会产生负 app phase，被 SF 取模回绕到帧末（约 6.4ms），
+  延迟反而变差。因此保留 XML 现有的 `17% / 5.3ms`。
+- **GPU 最低频锁定 1.1GHz**：Arcaea 重载画面 GPU 停在 607MHz/82%，
+  `gpu_busy` 在 1.1GHz 降到 ~65%；但 A/B 显示 ready 提前约 0.11 帧时
+  present-ready 同步增加约 0.18 帧，present-desired 总延迟反而略差
+  （2.806 vs 2.776 帧）；Phire 轻载无差异。GPU 提频只改变相位不减少
+  总延迟，不加入模块。
+- **CPU `performance` governor**：ready-des 增加约 0.2 帧，总延迟从
+  2.78 帧恶化到 2.98 帧；保留 `walt`。
+- **`sched_util_clamp_min` 1024 vs 0**：交替 A/B 无差异（2.77 帧），
+  保持系统默认 1024。
+- **`ro.surface_flinger.max_frame_buffer_acquired_buffers=2`（双缓冲）**：
+  用临时 Magisk 模块改 prop 并重启验证；Arcaea 144Hz 下 ready 略提前
+  （1.63 vs 1.72 帧）但 present-ready 变长（1.24 vs 1.06 帧），总延迟
+  未下降（约 2.86 vs 2.77 帧），且有少量 present 间隔抖动。三缓冲没有
+  额外增加一帧排队，已删除临时模块并恢复为 3。
+- **开机 144Hz 锁定**（v1.1 `service.sh`）：重启后 ColorOS/Scene 把
+  `peak_refresh_rate/min_refresh_rate` 改回 `120/0`，默认 120Hz 下
+  `present-desired` 约 2.9 帧 × 8.33ms ≈ 24ms；v1.1 锁定 mode id=6 后
+  为约 2.8~3.0 帧 × 6.94ms ≈ 19~20ms，实际收益约 4~5ms，并保证 tuned
+  144Hz XML 条目始终生效。
+
+最终 144Hz Arcaea 采样（v1.1 重启后）：`ready-des≈1.58~1.65帧`,
+`present-ready≈1.31~1.32帧`, `present-des≈2.89~2.96帧 (20.1~20.6ms)`，
+present 间隔稳定 1 帧（无明显 SF 掉帧）。剩余延迟仍主要是 video-mode
+锁存等待 + 面板全屏扫描的固有时间，以及 App 自身的 144fps 渲染节拍。

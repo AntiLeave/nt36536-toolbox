@@ -126,7 +126,11 @@ Details, address map, units and the pending test plan are in
 The 144 Hz display pipeline analysis found that `/vendor/etc/display/advanced_sf_offsets.xml`
 sets SF/app work durations to ~149% of the frame period, adding about 1.3
 frames of SurfaceFlinger scheduling latency. `magisk/nt36536_display_latency/`
-(v1.0) overlays this XML with tuned per-refresh-rate durations for
-30/48/50/60/90/120/144 Hz (plus fallback entries). It was verified after boot
-that the overlay is active and every mode switches to its tuned phase values.
-Details and rollback are in [display_latency.md](display_latency.md).
+(v1.1) overlays this XML with tuned per-refresh-rate durations for
+30/48/50/60/90/120/144 Hz (plus fallback entries) and its `service.sh` pins
+the active mode to 144 Hz after boot (ColorOS/Scene otherwise resets the
+system to 120 Hz). It was verified after boot that the overlay is active and
+every mode switches to its tuned phase values. Further experiments (SF phase
+sweep, GPU min-freq boost, CPU governor, `sched_util_clamp_min`, double
+buffering) gave no consistent gain and were not enabled. Details, results and
+rollback are in [display_latency.md](display_latency.md).
