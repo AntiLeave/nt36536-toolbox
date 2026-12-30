@@ -18,7 +18,10 @@
 #![no_main]
 
 use core::arch::global_asm;
+use core::ffi::CStr;
 use core::panic::PanicInfo;
+
+const NVTSPI: &CStr = c"/proc/NVTSPI";
 
 const SYS_OPENAT: usize = 56;
 const SYS_CLOSE: usize = 57;
@@ -83,7 +86,9 @@ fn sys_exit(code: i32) -> ! {
     unsafe {
         syscall3(SYS_EXIT, code as usize, 0, 0);
     }
-    loop {}
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
 #[repr(C)]
@@ -188,7 +193,7 @@ fn hexval(c: u8) -> Option<u8> {
 }
 
 fn parse_hex(s: &[u8], out: &mut [u8]) -> Option<usize> {
-    if s.len() % 2 != 0 || s.len() / 2 > out.len() {
+    if !s.len().is_multiple_of(2) || s.len() / 2 > out.len() {
         return None;
     }
     let mut i = 0;
@@ -232,9 +237,7 @@ unsafe fn do_xfer(fd: isize, write: bool, payload: &[u8], out: &Out) {
     // nvt_noflash_read(): positive flag -> CTP_SPI_WRITE, negative flag -> CTP_SPI_READ.
     buf[0] = if write { hi } else { 0x80 | hi };
     buf[1] = (payload.len() & 0xff) as u8;
-    for i in 0..payload.len() {
-        buf[2 + i] = payload[i];
-    }
+    buf[2..total].copy_from_slice(payload);
     let ret = sys_read(fd, buf.as_mut_ptr(), total);
     if ret < 0 {
         out.str("READ_ERR ret=");
@@ -242,7 +245,6 @@ unsafe fn do_xfer(fd: isize, write: bool, payload: &[u8], out: &Out) {
         out.str("\n");
         return;
     }
-    let retu = ret as usize;
     if write {
         out.str("W ");
         out.hex(&buf[2..total]);
@@ -291,16 +293,12 @@ unsafe fn xfer_silent(fd: isize, write: bool, payload: &[u8], rx_out: *mut [u8; 
     let hi = ((payload.len() >> 8) & 0x7f) as u8;
     buf[0] = if write { hi } else { 0x80 | hi };
     buf[1] = (payload.len() & 0xff) as u8;
-    for i in 0..payload.len() {
-        buf[2 + i] = payload[i];
-    }
+    buf[2..total].copy_from_slice(payload);
     let ret = sys_read(fd, buf.as_mut_ptr(), total);
     if ret >= 0 && !rx_out.is_null() {
         let out = &mut *rx_out;
         let n = core::cmp::min(payload.len(), 8);
-        for i in 0..n {
-            out[i] = buf[2 + i];
-        }
+        out[..n].copy_from_slice(&buf[2..2 + n]);
     }
     ret
 }
@@ -322,18 +320,18 @@ unsafe fn xfer_rx(fd: isize, write: bool, payload: &[u8], rx: &mut [u8]) -> isiz
     let hi = ((payload.len() >> 8) & 0x7f) as u8;
     buf[0] = if write { hi } else { 0x80 | hi };
     buf[1] = (payload.len() & 0xff) as u8;
-    for i in 0..payload.len() {
-        buf[2 + i] = payload[i];
-    }
+    buf[2..total].copy_from_slice(payload);
     let ret = sys_read(fd, buf.as_mut_ptr(), total);
     if ret >= 0 {
-        for i in 0..rx.len() {
-            rx[i] = buf[2 + i];
-        }
+        rx.copy_from_slice(&buf[2..2 + rx.len()]);
     }
     ret
 }
 
+/// # Safety
+///
+/// `sp` must point to the valid initial Linux arm64 stack (`argc` followed by
+/// `argc + 1` argv pointers, each pointing to a NUL-terminated argument).
 #[no_mangle]
 pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
     let out = Out;
@@ -359,7 +357,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
             out.str("CROSS_PAGE\n");
             sys_exit(2);
         }
-        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        let fd = sys_openat(NVTSPI.as_ptr().cast());
         if fd < 0 {
             out.str("OPEN_ERR\n");
             sys_exit(3);
@@ -367,9 +365,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
         let page = [0xffu8, ((addr >> 15) & 0xff) as u8, ((addr >> 7) & 0xff) as u8];
         let mut tx = [0u8; 66];
         tx[0] = off as u8;
-        for i in 0..dlen {
-            tx[1 + i] = data[i];
-        }
+        tx[1..1 + dlen].copy_from_slice(&data[..dlen]);
         let mut i = 0u64;
         while i < count {
             xfer_silent(fd, true, &page, core::ptr::null_mut());
@@ -398,14 +394,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
         let mut ok = true;
         for r in 0..nreg {
             let spec = arg_bytes(*argv.add(4 + r));
-            let mut colon = None;
-            for j in 0..spec.len() {
-                if spec[j] == b':' {
-                    colon = Some(j);
-                    break;
-                }
-            }
-            let ci = match colon {
+            let ci = match spec.iter().position(|&ch| ch == b':') {
                 Some(c) if c > 0 && c + 1 < spec.len() => c,
                 _ => {
                     ok = false;
@@ -438,7 +427,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
             out.str("BAD_SPEC\n");
             sys_exit(2);
         }
-        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        let fd = sys_openat(NVTSPI.as_ptr().cast());
         if fd < 0 {
             out.str("OPEN_ERR\n");
             sys_exit(3);
@@ -462,7 +451,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
                 let _ = xfer_rx(fd, false, &tx[..n], &mut rx[..n]);
                 cur[..sz].copy_from_slice(&rx[1..n]);
                 let changed = if have[r] {
-                    &prev[r][..sz] != &cur[..sz]
+                    prev[r][..sz] != cur[..sz]
                 } else {
                     true
                 };
@@ -504,7 +493,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
             out.str("BAD_RANGE\n");
             sys_exit(2);
         }
-        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        let fd = sys_openat(NVTSPI.as_ptr().cast());
         if fd < 0 {
             out.str("OPEN_ERR\n");
             sys_exit(3);
@@ -558,16 +547,14 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
         let poke_page = [0xffu8, ((poke_addr >> 15) & 0xff) as u8, ((poke_addr >> 7) & 0xff) as u8];
         let mut poke_tx = [0u8; 34];
         poke_tx[0] = poke_off as u8;
-        for i in 0..poke_len {
-            poke_tx[1 + i] = poke_data[i];
-        }
+        poke_tx[1..1 + poke_len].copy_from_slice(&poke_data[..poke_len]);
         let mut last_poke_us = 0u64;
         let off = (addr & 0x7f) as usize;
         if size == 0 || off + size > 128 || wlen > size {
             out.str("BAD_RANGE\n");
             sys_exit(2);
         }
-        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        let fd = sys_openat(NVTSPI.as_ptr().cast());
         if fd < 0 {
             out.str("OPEN_ERR\n");
             sys_exit(3);
@@ -593,9 +580,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
             if have && cur != &last[..wlen] {
                 changes += 1;
             }
-            for i in 0..wlen {
-                last[i] = cur[i];
-            }
+            last[..wlen].copy_from_slice(&cur[..wlen]);
             have = true;
             if poke_enable && poke_len > 0 && poke_off + poke_len <= 128 {
                 let pus = mono_us();
@@ -711,7 +696,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
     if argc >= 4 && arg_bytes(*argv.add(1)) == b"fastdump" {
         let start = parse_hex_num(arg_bytes(*argv.add(2))).unwrap_or(0);
         let size = parse_hex_num(arg_bytes(*argv.add(3))).unwrap_or(0) as usize;
-        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        let fd = sys_openat(NVTSPI.as_ptr().cast());
         if fd < 0 {
             out.str("OPEN_ERR\n");
             sys_exit(3);
@@ -754,17 +739,13 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
     if argc >= 4 && arg_bytes(*argv.add(1)) == b"dump" {
         let start = parse_hex_num(arg_bytes(*argv.add(2))).unwrap_or(0);
         let size = parse_hex_num(arg_bytes(*argv.add(3))).unwrap_or(0);
-        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        let fd = sys_openat(NVTSPI.as_ptr().cast());
         if fd < 0 {
             out.str("OPEN_ERR\n");
             sys_exit(3);
         }
         let mut addr = start;
         let end = start + size;
-        let mut payload = [0u8; 160];
-        let mut rx = [0u8; 160];
-        let _ = payload;
-        let _ = rx;
         while addr < end {
             let off = (addr & 0x7f) as usize;
             let chunk = core::cmp::min(128 - off, (end - addr) as usize);
@@ -804,7 +785,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
         let end = parse_hex_num(arg_bytes(*argv.add(4))).unwrap_or(0) as u32;
         let arg: Option<u8> = if argc >= 6 { parse_hex_num(arg_bytes(*argv.add(5))).map(|v| v as u8) } else { None };
         let hold: u64 = if argc >= 7 { parse_u64(arg_bytes(*argv.add(6))).unwrap_or(20) } else { 20 };
-        let fd = sys_openat(b"/proc/NVTSPI\0".as_ptr());
+        let fd = sys_openat(NVTSPI.as_ptr().cast());
         if fd < 0 {
             out.str("OPEN_ERR\n");
             sys_exit(3);
@@ -863,8 +844,8 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
     }
     let mut payload = [0u8; 2048];
     let mut i = 2usize;
-    while (i as usize) < argc {
-        let a = arg_bytes(*argv.add(i as usize));
+    while i < argc {
+        let a = arg_bytes(*argv.add(i));
         if a.len() >= 2 && a[1] == b':' {
             match a[0] {
                 b'w' => {
@@ -878,9 +859,7 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
                     if let Some(n) = parse_u64(&a[2..]) {
                         let n = n as usize;
                         if n <= payload.len() {
-                            for k in 0..n {
-                                payload[k] = 0;
-                            }
+                            payload[..n].fill(0);
                             do_xfer(fd, false, &payload[..n], &out);
                         } else {
                             out.str("ERR read too large\n");
@@ -916,6 +895,9 @@ pub unsafe extern "C" fn rust_entry(sp: *const usize) -> ! {
     sys_exit(0);
 }
 
+/// # Safety
+///
+/// `dst` must be valid for writes of `n` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn memset(dst: *mut u8, c: i32, n: usize) -> *mut u8 {
     let mut i = 0;
@@ -926,6 +908,9 @@ pub unsafe extern "C" fn memset(dst: *mut u8, c: i32, n: usize) -> *mut u8 {
     dst
 }
 
+/// # Safety
+///
+/// `s` must point to a valid NUL-terminated byte string.
 #[no_mangle]
 pub unsafe extern "C" fn strlen(s: *const u8) -> usize {
     let mut n = 0;
@@ -935,6 +920,10 @@ pub unsafe extern "C" fn strlen(s: *const u8) -> usize {
     n
 }
 
+/// # Safety
+///
+/// `dst` must be valid for writes of `n` bytes and `src` must be valid for
+/// reads of `n` bytes; the two regions must not overlap.
 #[no_mangle]
 pub unsafe extern "C" fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
     let mut i = 0;
@@ -945,6 +934,10 @@ pub unsafe extern "C" fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut 
     dst
 }
 
+/// # Safety
+///
+/// `dst` must be valid for writes of `n` bytes and `src` must be valid for
+/// reads of `n` bytes; the two regions may overlap.
 #[no_mangle]
 pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
     if (dst as usize) <= (src as usize) || (dst as usize) >= (src as usize) + n {
@@ -959,6 +952,9 @@ pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut
     }
 }
 
+/// # Safety
+///
+/// `a` and `b` must each be valid for reads of `n` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
     let mut i = 0;
