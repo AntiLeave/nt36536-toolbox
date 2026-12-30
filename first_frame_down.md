@@ -79,16 +79,26 @@ Finally the whole FAE file must pass the driver's additive `CheckSum` at the
 last 4 bytes (`fwsize - 4`), computed over `fwsize - 4` bytes plus
 `fwsize - 5`, negated.
 
-Patched v4.1 FAE (`FW_NT36536_HUAXING_FAE.img`, 258048 bytes):
+Patched v4.2 FAE (`FW_NT36536_HUAXING_FAE.img`, 258048 bytes):
 
-* MD5 `29f899dcdd34fa41b3b3f5fb80035cb3`
+* MD5 `e7e8893a017f4c7477b8f26cd550e895`
 * ILM CRC `0x32d850cc`
-* DLM CRC `0x96bcced0`
-* file CheckSum `0xfef89eb1`
+* DLM CRC `0xcd100781`
+* file CheckSum `0xfef8a2b5`
+
+(v4.1, before adding the smoothing-disable DLM bytes, had MD5
+`29f899dcdd34fa41b3b3f5fb80035cb3`, DLM CRC `0x96bcced0`, CheckSum
+`0xfef89eb1`.)
+
+In addition to the first-frame DOWN, edge-filter and active-scan DLM patches,
+v4.2 sets DLM `0x114e3b=00` and `0x114e3c=00` (config `+3`/`+4`), disabling the
+moving-average and IIR coordinate smoothing stages; see
+[smooth.md](smooth.md).
 
 After loading, the chip registers confirm the image:
-`R_ILM_CHECKSUM=0x32d850cc`, `R_DLM_CHECKSUM=0x96bcced0`;
-DLM reads back `0x114abd=01`, `0x114e78=b004`.
+`R_ILM_CHECKSUM=0x32d850cc`, `R_DLM_CHECKSUM=0xcd100781`;
+DLM reads back `0x114abd=01`, `0x114e78=b004`,
+`0x114e38=01 01 01 00 00 00 ...`.
 
 ## Persistence
 

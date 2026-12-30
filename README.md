@@ -110,6 +110,8 @@ Important: any `/proc/NVTSPI` memory access moves the chip page register; `nvt` 
   from the runtime config or the fixed values `40/180`; the current DLM config
   already stores `40/180`, so all DT smooth levels currently behave the same.
   The actual smoothing window (`t0/t1`) is in DLM config `0x114e54/0x114e55`.
+  Module v4.2 disables both smoothing stages by baking DLM `0x114E3B=0` and
+  `0x114E3C=0` into the FAE.
 * `sensitive_level` selects the coordinate stabilizer deadzone
   (`T = 8 * raw` internal units = `0.8 * raw` display px) and a
   low-speed gate; `raw=0xFF` is a special scene-default path, not the maximum

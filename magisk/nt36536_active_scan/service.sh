@@ -8,7 +8,11 @@
 #   - DLM 0x114abd = 1 (CPU address; DLM offset 0x14abd): bypass the
 #     edge/grip tap-hold filter in 0x6dfc/0x6578;
 #   - DLM 0x114e78 = 0x04b0 (1200, ~10 s at 120 Hz / ~8.3 s at 144 Hz):
-#     keep active scan mode after finger-up instead of stock 0x0078 (~1 s).
+#     keep active scan mode after finger-up instead of stock 0x0078 (~1 s);
+#   - DLM 0x114e3b = 0 and 0x114e3c = 0 (config enable bytes +3/+4):
+#     disable both adaptive moving-average (0x1b2f4) and exponential-IIR
+#     (0x1b48c) coordinate smoothing stages. The sensitive/deadzone stage
+#     (0x1bf18, config +2) stays enabled.
 # All region/header CRCs and the file-level CheckSum are updated.
 #
 # On boot the stock DT-loaded firmware is replaced by this image through
@@ -108,4 +112,4 @@ fi
 
 log "mounted patched FAE over $FW_TARGET; loading firmware"
 echo 1 > "$FW_LOAD" 2>/dev/null
-log "firmware load finished (0x114abd=1, 0x114e78=1200 baked into DLM)"
+log "firmware load finished (0x114abd=1, 0x114e78=1200, smoothing disabled in DLM)"

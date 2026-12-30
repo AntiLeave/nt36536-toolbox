@@ -62,7 +62,7 @@ touch.
 
 ## Magisk module
 
-`magisk/nt36536_active_scan/` (v4.1):
+`magisk/nt36536_active_scan/` (v4.2):
 
 * `module.prop`
 * `FW_NT36536_HUAXING_FAE.img` – patched firmware with:
@@ -72,6 +72,8 @@ touch.
     offset `0x14e78`;
   * DLM `0x114ABD = 01` (disable edge/grip hold filter) baked in at DLM offset
     `0x14abd`;
+  * DLM `0x114E3B = 00` and `0x114E3C = 00` (config `+3`/`+4`): disable the two
+    coordinate smoothing stages `0x1b2f4` and `0x1b48c`;
   * all region/header CRCs and file CheckSum updated.
 * `service.sh` – waits for `/proc/NVTSPI`, `/proc/touchpanel/tp_fw_update` and
   boot completion, then bind-mounts the module FAE over

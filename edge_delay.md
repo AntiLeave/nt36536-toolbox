@@ -48,7 +48,7 @@ echo 0 > /proc/touchpanel/irq_depth
 echo 1 > /proc/touchpanel/irq_depth
 ```
 
-The touch IC reloads its DLM configuration on display off/on. Module v4.1
+The touch IC reloads its DLM configuration on display off/on. Module v4.2
 bakes both values into the DLM image loaded by the patched firmware
 (`0x114e78 = 0x04b0`, `0x114abd = 01`), so they survive firmware reloads and
 screen off/on automatically. In stock-firmware fallback mode

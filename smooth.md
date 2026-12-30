@@ -225,10 +225,10 @@ nvt poke 0x114e3c 00 0 1
 
 恢复：`nvt poke 0x114e3b 01 0 1`、`nvt poke 0x114e3c 01 0 1`。
 
-持久化候选 FAE（基于当前 v4.1）：
+持久化 FAE（模块 v4.2，2026-12-30 已实机加载验证）：
 
-* 文件：`$env:TEMP\nt36536\FW_nosmooth_test.img`
 * 改动：DLM `0x14e3b: 01->00`、`0x14e3c: 01->00`；
 * `ILM CRC` 仍为 `0x32d850cc`，`DLM CRC` 变为 `0xcd100781`；
 * 文件 CheckSum `0xfef8a2b5`，MD5 `e7e8893a017f4c7477b8f26cd550e895`；
-* 待实机加载验证后再决定是否固化进 Magisk 模块。
+* 加载后回读 `DLM 0x114e38 = 01 01 01 00 00 00 ...`；
+* `R_ILM_CHECKSUM=0x32d850cc`，`R_DLM_CHECKSUM=0xcd100781`。

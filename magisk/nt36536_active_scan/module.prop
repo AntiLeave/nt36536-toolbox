@@ -1,6 +1,6 @@
 id=nt36536_active_scan
-name=NT36536 Active Scan + Edge Filter Off + First-Frame Down
-version=v4.1
-versionCode=6
+name=NT36536 Active Scan + Edge Filter Off + First-Frame Down + Smooth Off
+version=v4.2
+versionCode=7
 author=nvt-toolbox
-description=Patched NT36536 FAE reports first-frame candidates directly as DOWN (state 1) instead of spending one scan frame in state 3; DLM image also bakes in ~10 s active scan (DLM 0x114E78=1200) and edge/grip filter bypass (DLM 0x114ABD=1), so all fixes survive firmware reloads.
+description=Patched NT36536 FAE reports first-frame candidates directly as DOWN (state 1), keeps active scan for ~10 s (DLM 0x114E78=1200), bypasses edge/grip filtering (DLM 0x114ABD=1), and disables moving-average/IIR coordinate smoothing (DLM 0x114E3B=0, 0x114E3C=0); all baked into the DLM/ILM image so they survive firmware reloads.
