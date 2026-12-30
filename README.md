@@ -134,3 +134,7 @@ every mode switches to its tuned phase values. Further experiments (SF phase
 sweep, GPU min-freq boost, CPU governor, `sched_util_clamp_min`, double
 buffering) gave no consistent gain and were not enabled. Details, results and
 rollback are in [display_latency.md](display_latency.md).
+
+## License
+
+MIT License. Copyright (c) 2026 HLMC. See [LICENSE](LICENSE).
